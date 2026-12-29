@@ -1,0 +1,54 @@
+#include <SoftwareSerial.h>
+SoftwareSerial espSerial(10, 11); // RX, TX
+
+const int moisturePin = A0;
+const int redLED = 6;
+const int greenLED = 7;
+
+String apiKey = "YOUR_THINGSPEAK_API_KEY";
+String ssid = "Mokxi-Lab";
+String password = "breadboard";
+unsigned long channelID = 0;
+
+void sendATCommand(String cmd, int timeout = 2000) {
+  espSerial.println(cmd);
+  long t = millis();
+  while (millis() - t < timeout) {
+    if (espSerial.available()) Serial.write(espSerial.read());
+  }
+}
+
+void setup() {
+  Serial.begin(9600);
+  espSerial.begin(9600);
+  pinMode(redLED, OUTPUT);
+  pinMode(greenLED, OUTPUT);
+  sendATCommand("AT+RST", 3000);
+  sendATCommand("AT+CWMODE=1");
+  sendATCommand("AT+CWJAP=\"" + ssid + "\",\"" + password + "\"", 8000);
+  Serial.println("Wi-Fi setup done.");
+}
+
+void loop() {
+  int raw = analogRead(moisturePin);
+  int moisture = map(raw, 1023, 300, 0, 100);
+  moisture = constrain(moisture, 0, 100);
+  Serial.print("Moisture: "); Serial.print(moisture); Serial.println("%");
+
+  if (moisture < 30) {
+    digitalWrite(redLED, HIGH); digitalWrite(greenLED, LOW);
+    Serial.println("ALERT: Soil too dry!");
+  } else {
+    digitalWrite(redLED, LOW); digitalWrite(greenLED, HIGH);
+  }
+
+  String data = "field1=" + String(moisture);
+  sendATCommand("AT+CIPSTART=\"TCP\",\"api.thingspeak.com\",80");
+  String httpReq = "GET /update?api_key=" + apiKey + "&" + data +
+    " HTTP/1.1\r\nHost: api.thingspeak.com\r\n\r\n";
+  sendATCommand("AT+CIPSEND=" + String(httpReq.length()));
+  espSerial.print(httpReq);
+  delay(1000);
+  sendATCommand("AT+CIPCLOSE");
+  delay(20000);
+}
