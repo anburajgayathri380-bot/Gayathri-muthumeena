@@ -1,0 +1,230 @@
+Project 01: IoT Temperature & Humidity Monitor
+
+#define THINGSPEAK_URL "api.mokxi"
+#include <DHT.h>
+#include <ESP8266WiFi.h>
+#include <ThingSpeak.h>
+
+#define DHTPIN D4
+#define DHTTYPE DHT11
+
+const char* ssid = "Mokxi-Lab";
+const char* password = "breadboard";
+const char* apiKey = "69UNKJKV6GMY7SUF";
+unsigned long channelID = 3626168;
+
+WiFiClient client;
+DHT dht(DHTPIN, DHTTYPE);
+
+void setup() {
+  Serial.begin(115200);
+  dht.begin();
+  WiFi.begin(ssid, password);
+  ThingSpeak.begin(client);
+  Serial.print("Connecting to Wi-Fi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500); Serial.print(".");
+  }
+  Serial.println(" Connected!");
+}
+
+void loop() {
+  float h = dht.readHumidity();
+  float t = dht.readTemperature();
+  if (isnan(h) || isnan(t)) {
+    Serial.println("Sensor read failed!"); return;
+  }
+  Serial.printf("Temp: %.1f C  Humidity: %.1f %%\n", t, h);
+  ThingSpeak.setField(1, t);
+  ThingSpeak.setField(2, h);
+  int code = ThingSpeak.writeFields(channelID, apiKey);
+  Serial.println(code == 200 ? "Sent OK" : "Send failed: " + String(code));
+  delay(10000);
+}
+-----------------------------------------------------------------------------------------------------------------------------------
+Project 02: Smart Soil Moisture Monitor
+#include <SoftwareSerial.h>
+SoftwareSerial espSerial(10, 11); // RX, TX
+
+const int moisturePin = A0;
+const int redLED = 6;
+const int greenLED = 7;
+
+String apiKey = "YOUR_THINGSPEAK_API_KEY";
+String ssid = "Mokxi-Lab";
+String password = "breadboard";
+unsigned long channelID = 0;
+
+void sendATCommand(String cmd, int timeout = 2000) {
+  espSerial.println(cmd);
+  long t = millis();
+  while (millis() - t < timeout) {
+    if (espSerial.available()) Serial.write(espSerial.read());
+  }
+}
+
+void setup() {
+  Serial.begin(9600);
+  espSerial.begin(9600);
+  pinMode(redLED, OUTPUT);
+  pinMode(greenLED, OUTPUT);
+  sendATCommand("AT+RST", 3000);
+  sendATCommand("AT+CWMODE=1");
+  sendATCommand("AT+CWJAP=\"" + ssid + "\",\"" + password + "\"", 8000);
+  Serial.println("Wi-Fi setup done.");
+}
+
+void loop() {
+  int raw = analogRead(moisturePin);
+  int moisture = map(raw, 1023, 300, 0, 100);
+  moisture = constrain(moisture, 0, 100);
+  Serial.print("Moisture: "); Serial.print(moisture); Serial.println("%");
+
+  if (moisture < 30) {
+    digitalWrite(redLED, HIGH); digitalWrite(greenLED, LOW);
+    Serial.println("ALERT: Soil too dry!");
+  } else {
+    digitalWrite(redLED, LOW); digitalWrite(greenLED, HIGH);
+  }
+
+  String data = "field1=" + String(moisture);
+  sendATCommand("AT+CIPSTART=\"TCP\",\"api.thingspeak.com\",80");
+  String httpReq = "GET /update?api_key=" + apiKey + "&" + data +
+    " HTTP/1.1\r\nHost: api.thingspeak.com\r\n\r\n";
+  sendATCommand("AT+CIPSEND=" + String(httpReq.length()));
+  espSerial.print(httpReq);
+  delay(1000);
+  sendATCommand("AT+CIPCLOSE");
+  delay(20000);
+}
+------------------------------------------------------------------------------------------------------------------------------------
+Project 03: IoT Vehicle Speed Monitor
+
+import RPi.GPIO as GPIO
+import time
+import requests
+
+API_KEY = "YOUR_THINGSPEAK_API_KEY"
+SENSOR1_PIN = 17
+SENSOR2_PIN = 27
+DISTANCE_CM = 20.0 # Distance between sensors in cm
+
+GPIO.setmode(GPIO.BCM)
+GPIO.setup(SENSOR1_PIN, GPIO.IN)
+GPIO.setup(SENSOR2_PIN, GPIO.IN)
+
+def send_to_thingspeak(speed_kmh):
+    try:
+        url = "https://api.thingspeak.com/update"
+        params = {"api_key": API_KEY, "field1": round(speed_kmh, 2)}
+        r = requests.get(url, params=params, timeout=5)
+        print(f"ThingSpeak response: {r.status_code}")
+    except requests.exceptions.RequestException:
+        print("ThingSpeak upload unavailable - Offline mode")
+print("Speed monitor armed. Waiting for vehicle...")
+
+try:
+    while True:
+        # Wait for sensor 1 to trigger
+        if GPIO.input(SENSOR1_PIN) == GPIO.LOW:
+            t1 = time.time()
+            print("Sensor 1 triggered")
+
+            # Wait for sensor 2
+            while GPIO.input(SENSOR2_PIN) != GPIO.LOW:
+                time.sleep(0.0001)
+            print("Sensor 2 triggered")
+            t2 = time.time()
+            elapsed = t2 - t1
+            if elapsed > 0:
+                speed_ms = (DISTANCE_CM / 100) / elapsed # m/s
+                speed_kmh = speed_ms * 3.6
+                print(f"Speed: {speed_kmh:.2f} km/h")
+                send_to_thingspeak(speed_kmh)
+
+            time.sleep(1) # Cooldown before next detection
+
+except KeyboardInterrupt:
+    GPIO.cleanup()
+    print("Stopped.")
+------------------------------------------------------------------------------------------------------------------------------------------
+Project 04: Smart Home Energy Meter
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+#include <SoftwareSerial.h>
+#include <math.h>
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+SoftwareSerial espSerial(10, 11);
+
+const int currentPin = A1;
+const float sensitivity = 0.1;
+const float offsetV = 2.5;
+const int SAMPLES = 1000;
+const float VOLTAGE = 5.0;
+
+String apiKey = "YOUR_THINGSPEAK_API_KEY";
+String ssid = "Mokxi-lab";
+String pass = "breadboard";
+
+float readRMSCurrent() {
+  float sumSq = 0;
+  for (int i = 0; i < SAMPLES; i++) {
+    float v = (analogRead(currentPin) * 5.0 / 1023.0) - offsetV;
+    sumSq += (v / sensitivity) * (v / sensitivity);
+    delayMicroseconds(200);
+  }
+  return sqrt(sumSq / SAMPLES);
+}
+
+void sendAT(String cmd, int wait = 2000) {
+  espSerial.println(cmd);
+  delay(wait);
+  while (espSerial.available()) {
+    Serial.write(espSerial.read());
+  }
+}
+
+void uploadThingSpeak(float I, float P) {
+  sendAT("AT+CIPSTART=\"TCP\",\"api.thingspeak.com\",80");
+
+  String req = "GET /update?api_key=" + apiKey +
+               "&field1=" + String(I, 3) +
+               "&field2=" + String(P, 2) +
+               " HTTP/1.1\r\nHost: api.thingspeak.com\r\n\r\n";
+
+  sendAT("AT+CIPSEND=" + String(req.length()));
+  espSerial.print(req);
+  delay(1500);
+  sendAT("AT+CIPCLOSE");
+}
+
+void setup() {
+  Serial.begin(9600);
+  espSerial.begin(9600);
+
+  lcd.init();
+  lcd.backlight();
+  lcd.print("Connecting...");
+
+  sendAT("AT+RST", 3000);
+  sendAT("AT+CWMODE=1");
+  sendAT("AT+CWJAP=\"" + ssid + "\",\"" + pass + "\"", 8000);
+}
+
+void loop() {
+  float I = readRMSCurrent();
+  float P = I * VOLTAGE;
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("I=" + String(I, 2) + "A");
+  lcd.setCursor(0, 1);
+  lcd.print("P=" + String(P, 2) + "W");
+
+  Serial.println("I=" + String(I, 2) + " A, P=" + String(P, 2) + " W");
+
+  uploadThingSpeak(I, P);
+  delay(30000);
+}
